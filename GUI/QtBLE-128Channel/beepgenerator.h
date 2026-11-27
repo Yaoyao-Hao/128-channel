@@ -24,18 +24,18 @@ public:
     void setFrequency(double frequency);
     void setVolume(double volume);
     void setDuration(int durationMs);
-    void playAsync();
+    void playAsync();  // 异步播放方法
 
 signals:
-    void playRequested();
+    void playRequested();  // 播放请求信号
 
 private slots:
-    void handlePlayRequest();
+    void handlePlayRequest();  // 处理播放请求
 
 private:
     void generateBeep();
     void initializeAudio();
-    void play();
+    void play();  // 实际的播放方法
 
     QAudioFormat m_format;
     QAudioSink *m_audioSink;
@@ -47,7 +47,7 @@ private:
     double m_volume;
     int m_durationMs;
 
-    QThread m_audioThread;
+    QThread m_audioThread;  // 专用音频线程
 };
 
 #endif // BEEPGENERATOR_H

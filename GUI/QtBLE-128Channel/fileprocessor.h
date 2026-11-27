@@ -9,13 +9,13 @@
 #include <QMutex>
 
 struct FileBLEData {
-    QByteArray ByteRaws;
-    QVector<double> values;
+    QByteArray ByteRaws;  // 每个数据包存储蓝牙数据点，8ms的数据
+    QVector<double> values;  // 每个数据包存储蓝牙数据点，8ms的数据
 
-    QByteArray Bytespike;
-    QVector<uint8_t> spike;
-    bool isUpdated = false;
-    quint32 index;
+    QByteArray Bytespike;  // 每个数据包存储蓝牙数据点，8ms的数据
+    QVector<uint8_t> spike;  // 每个数据包存储蓝牙128通道spike数据
+    bool isUpdated = false;  // 标记数据是否更新
+    quint32 index;  // 包的序号
 };
 
 class FileProcessor : public QObject
@@ -47,7 +47,7 @@ signals:
 private:
     QFile m_file;
     bool m_cancelRequested;
-    QMutex m_mutex;
+    QMutex m_mutex;  // 声明互斥锁成员变量
     QVector<QVector<double>> m_rawbufferfile;
     QVector<QVector<uint8_t>> m_spikebufferfile;
 };

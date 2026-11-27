@@ -1,6 +1,8 @@
 #include "config.h"
 #include "ui_config.h"
 
+
+
 Config::Config(QWidget *parent) :
     QWidget(parent),
     ui(new Ui::Config)
@@ -32,13 +34,13 @@ void Config::on_pbtn_sendfpga_clicked()
 {
 
     if (selectedFilePath.isEmpty()) {
-               QMessageBox::warning(this, "Error", "Please select the BIN file first.");
+               QMessageBox::warning(this, "错误", "请先选择BIN文件");
                return;
            }
 
            QFile file(selectedFilePath);
            if (!file.open(QIODevice::ReadOnly)) {
-               QMessageBox::critical(this, "Error", "Unable to open file");
+               QMessageBox::critical(this, "错误", "无法打开文件");
                return;
            }
 
@@ -46,15 +48,15 @@ void Config::on_pbtn_sendfpga_clicked()
            file.close();
 
            if (fileData.isEmpty()) {
-               QMessageBox::warning(this, "Error", "File is empty");
+               QMessageBox::warning(this, "错误", "文件为空");
                return;
            }
-
-           const int chunkSize = 1024;
+           // 分块发送数据
+           const int chunkSize = 1024; // 每次发送1KB
            for (int i = 0; i < fileData.size(); i += chunkSize) {
                 QByteArray chunk = fileData.mid(i, chunkSize);
 
                 progressBar->setValue(i + chunk.size());
-                QApplication::processEvents();
+                QApplication::processEvents(); // 更新UI
             }
 }

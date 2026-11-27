@@ -2,8 +2,8 @@
 
 #include <QDebug>
 
-constexpr char COMMAND[] = "bc";
-constexpr int COMMAND_INDEX = 10;
+constexpr char COMMAND[] = "bc"; // 指令标识
+constexpr int COMMAND_INDEX = 10; // 指令固定位置
 constexpr int FLAG_LENGTH = 1;
 constexpr int DATA_LENGTH = 8;
 constexpr int MIN_SIZE_WITH_SPIKE = 360;
@@ -52,19 +52,22 @@ void FileProcessor::processFile(const QString &filePath)
 
     m_file.setFileName(filePath);
     if (!m_file.open(QIODevice::ReadOnly)) {
-        emit errorOccurred(tr("Unable to open file: %1").arg(filePath));
+        emit errorOccurred(tr("无法打开文件: %1").arg(filePath));
         return;
     }
+
     qint64 fileSize = m_file.size();
+    qDebug()<<"fileSize"<<fileSize;
 
-    const int CHUNK_SIZE = 387;
+    // 设置数据块大小（根据实际需求调整）
+    const int CHUNK_SIZE = 387; // 假设每次读取387字节，模拟蓝牙MTU
 
-
+    // 读取并处理数据
     int chunkCount = 0;
     qint64 totalBytesRead = 0;
 
     while (!m_file.atEnd()) {
-
+        // 读取一个数据块
         QByteArray chunk = m_file.read(CHUNK_SIZE);
         totalBytesRead = chunk.size();
 
@@ -76,7 +79,7 @@ void FileProcessor::processFile(const QString &filePath)
         }
         chunkCount++;
     }
-
+    // 短暂休眠，让UI有机会处理事件
     QThread::msleep(10);
     m_file.close();
     // emit processingFinished();
@@ -91,19 +94,21 @@ void FileProcessor::cancelProcessing()
 void FileProcessor::convertRawData(const QByteArray &raw, FileBLEData &data)
 {
 
+    // 1. 验证指令位置
     if (COMMAND_INDEX >= raw.size()) {
-        qCritical() << "Error: Insufficient data length to locate instruction.";
+        qCritical() << "错误: 数据长度不足，无法定位指令";
         return;
     }
 
+    // 2. 检查数据长度是否足够提取基础数据
     if (COMMAND_INDEX + DATA_LENGTH > raw.size()) {
-        qCritical() << "Error: Insufficient data length"
-                    << "\nlength required:" << DATA_LENGTH
-                    << "\nactual length:" << raw.size();
+        qCritical() << "错误: 数据长度不足"
+                    << "\n需要长度:" << DATA_LENGTH
+                    << "\n实际长度:" << raw.size();
         return;
     }
 
-
+    // 3. 提取包序号（小端转换）
     if (PACKET_NUMBER_POS + PACKET_NUMBER_LENGTH <= raw.size()) {
         QByteArray byteArray = raw.sliced(PACKET_NUMBER_POS, PACKET_NUMBER_LENGTH);
         std::reverse(byteArray.begin(), byteArray.end());
@@ -113,10 +118,10 @@ void FileProcessor::convertRawData(const QByteArray &raw, FileBLEData &data)
         }
         data.index = result / VALUES_CONVERSION_FACTOR;
     } else {
-        qWarning() << "Warning: Unable to extract packet sequence number, insufficient data length.";
+        qWarning() << "警告: 无法提取包序号，数据长度不足";
     }
 
-
+    // 4. 根据数据长度处理不同类型的数据
     const int rawSize = raw.size();
 
     if (rawSize >= MIN_SIZE_WITH_SPIKE) {
@@ -132,7 +137,7 @@ void FileProcessor::convertRawData(const QByteArray &raw, FileBLEData &data)
         data.spike = parseSpikeData(data.Bytespike);
     }
 
-
+    // 6. 更新缓冲区
     updateBuffers(data);
 
 }
@@ -140,6 +145,8 @@ void FileProcessor::convertRawData(const QByteArray &raw, FileBLEData &data)
 void FileProcessor::processRawData(const QByteArray &raw, FileBLEData &data, int startPos, int length)
 {
     data.ByteRaws = raw.sliced(startPos, length);
+
+    qDebug() << "data.ByteRaws: " << data.ByteRaws.toHex();
     data.values.clear();
     data.values.reserve(length / 2);
 
@@ -162,14 +169,20 @@ void FileProcessor::updateBuffers(const FileBLEData &data)
         m_spikebufferfile.append(data.spike);
 
     } catch (const std::exception& e) {
-        qWarning() << "Write failed:" << e.what();
+        qWarning() << "写入失败:" << e.what();
     }
 
 }
 
+/**
+ spike协议：
+前64个字节表示前64通道的spike数据：每8个字节共64位数表示64个通道的spike数据，64个字节表示8ms的数据
+后64个字节表示后64通道的spike数据
+*/
+
 QVector<uint8_t> FileProcessor::parseSpikeData(const QByteArray &data)
 {
-
+    // 验证数据长度
     constexpr int kTotalBytes = 128;
     constexpr int kChannels = 128;
     constexpr int kTimePoints = 8;
@@ -179,37 +192,47 @@ QVector<uint8_t> FileProcessor::parseSpikeData(const QByteArray &data)
         return {};
     }
 
+    // 预分配结果数组 (128通道 × 8时间点)
     QVector<uint8_t> result(kChannels * kTimePoints, 0);
 
+    // 获取原始数据的指针，避免重复调用data[]
     const uint8_t* rawData = reinterpret_cast<const uint8_t*>(data.constData());
     uint8_t* resultData = result.data();
 
-
+    // 解析前64字节（0-63通道）
     for (int ch = 0; ch < 64; ++ch) {
-        const int group = ch / 8;
-        const int bitPos = ch % 8;
-        const int resultBase = ch * kTimePoints;
+        const int group = ch / 8;      // 字节组 (0-7)
+        const int bitPos = ch % 8;     // 字节中的位位置 (0-7)
+        const int resultBase = ch * kTimePoints; // 结果数组中该通道的起始位置
 
         for (int t = 0; t < kTimePoints; ++t) {
             const int byteIndex = t * kBytesPerMs + group;
             const uint8_t byte = rawData[byteIndex];
 
+            // qDebug() << "byteIndex " << byteIndex;
 
+            // 直接计算结果位置并赋值
             resultData[resultBase + t] = (byte >> bitPos) & 1;
+
+            // resultData[resultBase + t] = (byte >> bitPos) & 1;
+            // qDebug() << "resultData[" << resultBase + t << "] = " << resultData[resultBase + t];
         }
     }
 
-
+    // 解析后64字节（64-127通道）
     for (int ch = 64; ch < kChannels; ++ch) {
         const int relativeCh = ch - 64;
-        const int group = relativeCh / 8;
-        const int bitPos = relativeCh % 8;
-        const int resultBase = ch * kTimePoints;
+        const int group = relativeCh / 8;      // 字节组 (0-7)
+        const int bitPos = relativeCh % 8;     // 字节中的位位置 (0-7)
+        const int resultBase = ch * kTimePoints; // 结果数组中该通道的起始位置
 
         for (int t = 0; t < kTimePoints; ++t) {
             const int byteIndex = 64 + t * kBytesPerMs + group;
             const uint8_t byte = rawData[byteIndex];
 
+            // qDebug() << "byteIndex " << byteIndex;
+
+            // 直接计算结果位置并赋值
             resultData[resultBase + t] = (byte >> bitPos) & 1;
         }
     }

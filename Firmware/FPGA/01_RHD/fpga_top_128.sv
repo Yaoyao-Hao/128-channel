@@ -1,17 +1,20 @@
 
 
 //--------------------------------------------------------------------------------------------------------
-// Module  : fpga_top_example_ft232h
+// Module  : fpga_top_128
 // Type    : 
 // Standard: 
 // Function: 1.0 
 //           1.1 1.指令插槽换到数据前面 2.修复了数据误码问题 3.单个stream改为32通道，一个stream数据量为70字节 4.修改部分时序问题
 //           1.2 1 调整SPI发送数据，2 修改TrigIn 0x42: TrigInRamWrite命令模块
     //       1.3 修复一段时间之后数据有可能丢失问题
+//           1.4 添加阻抗测试配置功能
 //--------------------------------------------------------------------------------------------------------
 
 module fpga_top_128 #
-( parameter CLK_CHOSE = 0,
+( 
+  parameter debug     = 0,
+  parameter CLK_CHOSE = 0,
   parameter RST_TIME = 15'hFFF0,
   parameter LENGTH = 1024,
   parameter CHOSE_MODULE = 0 //0为缓存满继续采样 1为缓存满停止采样
@@ -37,7 +40,7 @@ module fpga_top_128 #
 	output CS,
 	output reg SCLK,
 	
-	input rst_i,
+	input rst_i_n,
 	
 	
 	//output  SCLK,
@@ -47,21 +50,20 @@ module fpga_top_128 #
 	input MISO1,
 	input MISO2,
 
-	// output  data_v,
-    // output [7:0]ram_data_rd_o,
-	// output [16*2-1:0]DSP_ADD_DATA_o,
-    // output           finish_cal_o,
-//output SCK_I0,
-//output MOSI_I0,
-//output CS_I0,
-//output MISO_O0,
-//
-input  test0,
-input  test1,
+
+
+
+
+//  output  test0,
+//  output  test1,
 input SCK_I,
 input MOSI_I,
 input CS_I,
 output MISO_O
+
+	//	input [15:0]debug_data,//debug时候启用
+	//	input      debug_data_v    //debug时候启用
+
 
 ///
 //output      test_valid	,
@@ -69,7 +71,7 @@ output MISO_O
 ///	
 );
 wire closeRHD;
-assign closeRHD = test0;
+
 
 /*
 wire CS;
@@ -82,7 +84,7 @@ wire MISO2;
 
 
 
-assign MOSI1 = MOSI2;
+assign MOSI2 = MOSI1;
 
 
 
@@ -147,26 +149,28 @@ wire clk56M;
 //                  .clk_ref(clk_in)
 //
 //);
+
 wire clk_gen;
 HSOSC
 #(
   .CLKHF_DIV ("0b00")//0'b00 = 48 MHz0'b01 = 24 MHz0'b10 = 12 MHz0'b11 = 6 MHz
 )HSOSCINST (
   .CLKHFPU (1),  // I
-  .CLKHFEN (~rst_i),  // I
+  .CLKHFEN (~rst_i_n),  // I
   .CLKHF   (clk_gen)   // O
 );
 // clkgen HSOSCINST(
 // .hf_out_en_i (1), 
 // .hf_clk_out_o(clk_gen), 
 // .lf_clk_out_o()) ;
+wire lockc;
 wire clk_lock;
-// assign clk_lock = 1;
+
 pll_gen pll_genu(
 	    .ref_clk_i  (clk_gen), 
-        .rst_n_i    (~rst_i), 
+        .rst_n_i    (~rst_i_n), 
         .outcore_o  (), 
-		.lock_o (clk_lock),
+		.lock_o (lockc),
         .outglobal_o(clk56M)) ;
 		// pllclk pll48_56u(
 		// .clki_i (clk_gen), 
@@ -179,8 +183,10 @@ pll_gen pll_genu(
 generate
 	if (CLK_CHOSE) begin: CLK_CHOSE0
 		assign	clk = clk_in;
+		assign  clk_lock = 1;
 	end else begin: CLK_CHOSE1
 		assign	clk = clk56M;
+		assign  clk_lock = lockc;
 	end
 endgenerate
 
@@ -214,9 +220,9 @@ reg                              MOSI_D;
 	reg				FIFO_write_to;
 		reg [7:0] main_state;
 assign CS = CS_b;
-assign MOSI2 = MOSI_A;///////////////////////////////////////////////////////////////
-assign MISO_A1 = MISO1  ;
-assign MISO_A2 = MISO2;////////////////////////////////////////////////
+assign MOSI1 = MOSI_A;///////////////////////////////////////////////////////////////
+assign MISO_A1 =MISO1    ;
+assign MISO_A2 =MISO2    ;////////////////////////////////////////////////
 
 wire onepacket_finish;//当spike写完时表示一包已写入fifo
 wire reset;
@@ -392,6 +398,7 @@ end
 end
 wire x0;
 wire reset_tra_fifo;
+wire data_valid_spi;
 //assign raw_length = cal_busy? 'd132:'d394;
 SPI_TX_RX uSPI_TX_RX
 (
@@ -419,7 +426,7 @@ SPI_TX_RX uSPI_TX_RX
 .CS_I(CS_I),
 .MISO_O(MISO_O),
 
-.data_valid(data_valid),
+.data_valid(data_valid_spi),
 .rx_data(rx_data),
 .t_data1(),
 .data_entest(data_entest),
@@ -677,6 +684,7 @@ wire 				clk1;				// buffered 100 MHz clock
 	wire [15:0] ep40trigin, ep41trigin, ep42trigin, ep43trigin, ep44trigin, ep45trigin, ep46trigin,ep47trigin,ep49trigin,ep50trigin,ep53trigin;
 wire clk_100M;
 assign start_Impedance_test = ep50trigin[0];
+assign closeRHD = ep53trigin[1];
 	// USB WireIn inputs
 	reg rst_com,rst_com_d;
 	reg SPI_run_continuousd;
@@ -837,34 +845,7 @@ reg [15:0]wr_reg;
 	assign external_fast_settle_rising_edge = external_fast_settle_prev == 1'b0 && external_fast_settle == 1'b1;
 	assign external_fast_settle_falling_edge = external_fast_settle_prev == 1'b1 && external_fast_settle == 1'b0;
 	
-	// If the user has enabled external fast settling of amplifiers, inject commands to set fast settle
-	// (bit D[5] in RAM Register 0) on a rising edge and reset fast settle on a falling edge of the control
-	// signal.  We only inject commands in the auxcmd1 slot, since this is typically used only for setting
-	// impedance test waveforms.
-	/*
-	always @(*) begin
-		if(cal_busy) begin RAM_data_out_1 <= 16'h8490; end
-		else begin RAM_data_out_1 <= RAM_data_out_1_pre;end//RAM_data_out_1_pre; end
-		//RAM_data_out_1 <= RAM_data_out_1_pre;//RAM_data_out_1_pre; 
-		//if (external_fast_settle_enable == 1'b0)
-		//	RAM_data_out_1 <= RAM_data_out_1_pre; // If external fast settle is disabled, pass command from RAM
-		//else if (external_fast_settle_rising_edge)
-		//	RAM_data_out_1 <= 16'h80fe; // Send WRITE(0, 254) command to set fast settle when rising edge detected.
-		//else if (external_fast_settle_falling_edge)
-		//	RAM_data_out_1 <= 16'h80de; // Send WRITE(0, 222) command to reset fast settle when falling edge detected.
-		//else if (RAM_data_out_1_pre[15:8] == 8'h80)
-		//	// If the user tries to write to Register 0, override it with the external fast settle value.
-		//	RAM_data_out_1 <= { RAM_data_out_1_pre[15:6], external_fast_settle, RAM_data_out_1_pre[4:0] };
-		//else RAM_data_out_1 <= RAM_data_out_1_pre; // Otherwise pass command from RAM.
-	end
-	always @(*) begin
-		if (external_fast_settle_enable == 1'b1 && RAM_data_out_3_pre[15:8] == 8'h80)
-			// If the user tries to write to Register 0 when external fast settle is enabled, override it
-			// with the external fast settle value.
-			RAM_data_out_3 <= { RAM_data_out_3_pre[15:6], external_fast_settle, RAM_data_out_3_pre[4:0] };
-		else RAM_data_out_3 <= RAM_data_out_3_pre;
-	end
-*/
+
 
 
 
@@ -882,7 +863,8 @@ pmi_rom
   .pmi_init_file_format ("hex"  ), // "binary"|"hex"    
   .pmi_family           ("common" )  // "common"
 ) pmi_rom_sin (
-  .Address    ({ADC_DATA[3:0],1'd0} ),  // I:
+  .Address    ({ADC_DATA[3:0],1'd0} ),  //1K I:
+  // .Address    ({ADC_DATA[4:0]} ),     //7.8Hz
   .OutClock   ( dataclk),  // I:
   .OutClockEn ( 1),  // I:
   .Reset      (~rstn ),  // I:
@@ -899,7 +881,11 @@ pmi_rom
 
 
 always @(*) begin
-	 RAM_data_out_1 <= (start_Impedance_test)?16'h8559: (closeRHD? 16'h80ce:RAM_data_out_1_pre);
+	if(closeRHD) begin RAM_data_out_1 <= 16'h80c2;  end
+	else begin 
+	 //RAM_data_out_1 <= (start_Impedance_test)?16'h8559: RAM_data_out_1_pre;//{4'h8,3'h2,ep50trigin[2:1],3'h1}:RAM_data_out_1_pre;//16'h8559: RAM_data_out_1_pre;
+	 RAM_data_out_1 <= (start_Impedance_test)?{11'b10000101010 ,ep50trigin[2:1],3'b001}: RAM_data_out_1_pre;
+	end
 end
 always @(*) begin
 	 RAM_data_out_2 <= (start_Impedance_test)?{8'h87,{2'd0,ep47trigin[5:0]}}:RAM_data_out_2_pre;
@@ -1046,7 +1032,7 @@ assign channel_tra = channel_chose - 'd3;
 
 reg [31:0]ila_data;////1写入Wiener_data 0写入0
 reg updata_reg_v;
-wire[16*4-1:0]Wiener_data;
+wire[16*2-1:0]Wiener_data;
     wire [15:0]RAWHEADER;
 	wire [15:0]SPIKEHEADER;
     assign RAWHEADER = 16'hC691;
@@ -1423,7 +1409,7 @@ RAM_addr_rd <='d0;
 					if (channel == 31) begin
 						aux_cmd_B <= RAM_data_out_1;
 					end else if (channel == 32) begin
-						aux_cmd_B <= RAM_data_out_1;
+						aux_cmd_B <= RAM_data_out_2;
 					end else if (channel == 33) begin
 						aux_cmd_B <= RAM_data_out_3;
 					end
@@ -1996,7 +1982,7 @@ RAM_addr_rd <='d0;
 
 				ms_clk14_a: begin
 				if (channel == 0&&one_packet) begin
-					FIFO_data_in <=Wiener_data[31:16];
+					FIFO_data_in <=0;//Wiener_data[47:32];
 					FIFO_write_to <= 1'b1;
 					end	
 					MOSI_A <= MOSI_cmd_A[2];
@@ -2012,7 +1998,7 @@ RAM_addr_rd <='d0;
 
 				ms_clk14_b: begin
 				if (channel == 0&&one_packet) begin
-					FIFO_data_in <=Wiener_data[47:32];
+					FIFO_data_in <=Wiener_data[31:16];
 					FIFO_write_to <= 1'b1;
 					end
 					in4x_A1[51] <= MISO_A1; in4x_A2[51] <= MISO_A2;
@@ -2024,7 +2010,7 @@ RAM_addr_rd <='d0;
 
 				ms_clk14_c: begin
 				if (channel == 0&&one_packet) begin
-					FIFO_data_in <=Wiener_data[63:48];
+					FIFO_data_in <=0;//Wiener_data[63:48];
 					FIFO_write_to <= 1'b1;
 					end	
 					SCLK <= 1'b1;
@@ -2622,6 +2608,7 @@ begin
 		end	
   end
 end
+
 // reg [9:0]adr_ram;
 // always@(posedge clk or posedge reset)
 // begin
@@ -2673,27 +2660,27 @@ reg  [15:0]THRE00 = 0,THRE11 = 0,THRE22 = 0,THRE33 = 0;
 // assign RHD_DATA_IN1 = {~result_DDR_A1[31],result_DDR_A1[30:16 ]};//  result_DDR_A1[31:16];
 // assign RHD_DATA_IN2 = {~result_DDR_A2[15],result_DDR_A2[14:0 ] };//  result_DDR_A2[15:0] ;
 // assign RHD_DATA_IN3 = {~result_DDR_A2[31],result_DDR_A2[30:16 ]};//  result_DDR_A2[31:16];
-assign RHD_DATA_IN00 =result_DDR_A1[15:0 ] ;// RHD_DATA_IN0[15]? -RHD_DATA_IN0:RHD_DATA_IN0;
-assign RHD_DATA_IN11 =result_DDR_A1[31:16 ];// RHD_DATA_IN1[15]? -RHD_DATA_IN1:RHD_DATA_IN1;
-assign RHD_DATA_IN22 =result_DDR_A2[15:0 ] ;// RHD_DATA_IN2[15]? -RHD_DATA_IN2:RHD_DATA_IN2;
-assign RHD_DATA_IN33 =result_DDR_A2[31:16 ];// RHD_DATA_IN3[15]? -RHD_DATA_IN3:RHD_DATA_IN3;
+// assign RHD_DATA_IN00 =result_DDR_A1[15:0 ] ;// RHD_DATA_IN0[15]? -RHD_DATA_IN0:RHD_DATA_IN0;
+// assign RHD_DATA_IN11 =result_DDR_A1[31:16 ];// RHD_DATA_IN1[15]? -RHD_DATA_IN1:RHD_DATA_IN1;
+// assign RHD_DATA_IN22 =result_DDR_A2[15:0 ] ;// RHD_DATA_IN2[15]? -RHD_DATA_IN2:RHD_DATA_IN2;
+// assign RHD_DATA_IN33 =result_DDR_A2[31:16 ];// RHD_DATA_IN3[15]? -RHD_DATA_IN3:RHD_DATA_IN3;
 
 
 
 
-assign THRE0  = {~threshold_l[15],threshold_l[14:0]};
-assign THRE1  = {~threshold_h[15],threshold_h[14:0]};
-assign THRE2  = {~thre_64_95 [15],thre_64_95 [14:0]};
-assign THRE3  = {~thre_96_127[15],thre_96_127[14:0]};
+// assign THRE0  = {~threshold_l[15],threshold_l[14:0]};
+// assign THRE1  = {~threshold_h[15],threshold_h[14:0]};
+// assign THRE2  = {~thre_64_95 [15],thre_64_95 [14:0]};
+// assign THRE3  = {~thre_96_127[15],thre_96_127[14:0]};
 
-always@(posedge clk)
-begin
-THRE00<= THRE0[15]?  -THRE0:THRE0;
-THRE11<= THRE1[15]?  -THRE1:THRE1;
-THRE22<= THRE2[15]?  -THRE2:THRE2;
-THRE33<= THRE3[15]?  -THRE3:THRE3;
+// always@(posedge clk)
+// begin
+// THRE00<= THRE0[15]?  -THRE0:THRE0;
+// THRE11<= THRE1[15]?  -THRE1:THRE1;
+// THRE22<= THRE2[15]?  -THRE2:THRE2;
+// THRE33<= THRE3[15]?  -THRE3:THRE3;
 
-end
+// end
 
 
 
@@ -2707,7 +2694,7 @@ wire spike_t;
 //.RHD_data_in(result_DDR_A1[15:0]),
 .RHD_data_in(RHD_DATA_IN00),
 .RHD_data_valid(data_start_cal_valid),//spike_in_valid&&(main_state == ms_clk3_a)),
-.threshold(threshold_l),
+.threshold(threshold_l),//('d34000),//(threshold_l),
 .channel_in(channel),
 .main_state(main_state),
 .spike_data_valid(spike_data0_valid),
@@ -2775,61 +2762,61 @@ spike_cal spike_cal_INST12(
 
 );
 
-reg [31:0]spike_data_a;
-reg [31:0]spike_data_b;
-reg [31:0]spike_data_c;
-reg [31:0]spike_data_d;
-reg [31:0]spike_data_e;
-reg [31:0]spike_data_f;
-reg [31:0]spike_data_g;
-reg [31:0]spike_data_h;
-reg [31:0]spike_data_i;
-reg [31:0]spike_data_j;
-reg [31:0]spike_data_k;
-reg [31:0]spike_data_l;
-reg [31:0]spike_data_m;
-reg [31:0]spike_data_n;
-reg [31:0]spike_data_o;
-reg [31:0]spike_data_p;
+// reg [31:0]spike_data_a;
+// reg [31:0]spike_data_b;
+// reg [31:0]spike_data_c;
+// reg [31:0]spike_data_d;
+// reg [31:0]spike_data_e;
+// reg [31:0]spike_data_f;
+// reg [31:0]spike_data_g;
+// reg [31:0]spike_data_h;
+// reg [31:0]spike_data_i;
+// reg [31:0]spike_data_j;
+// reg [31:0]spike_data_k;
+// reg [31:0]spike_data_l;
+// reg [31:0]spike_data_m;
+// reg [31:0]spike_data_n;
+// reg [31:0]spike_data_o;
+// reg [31:0]spike_data_p;
 
 
-reg [31:0]spike_data_a0;
-reg [31:0]spike_data_b0;
-reg [31:0]spike_data_c0;
-reg [31:0]spike_data_d0;
-reg [31:0]spike_data_e0;
-reg [31:0]spike_data_f0;
-reg [31:0]spike_data_g0;
-reg [31:0]spike_data_h0;
-reg [31:0]spike_data_i0;
-reg [31:0]spike_data_j0;
-reg [31:0]spike_data_k0;
-reg [31:0]spike_data_l0;
-reg [31:0]spike_data_m0;
-reg [31:0]spike_data_n0;
-reg [31:0]spike_data_o0;
-reg [31:0]spike_data_p0;
+// reg [31:0]spike_data_a0;
+// reg [31:0]spike_data_b0;
+// reg [31:0]spike_data_c0;
+// reg [31:0]spike_data_d0;
+// reg [31:0]spike_data_e0;
+// reg [31:0]spike_data_f0;
+// reg [31:0]spike_data_g0;
+// reg [31:0]spike_data_h0;
+// reg [31:0]spike_data_i0;
+// reg [31:0]spike_data_j0;
+// reg [31:0]spike_data_k0;
+// reg [31:0]spike_data_l0;
+// reg [31:0]spike_data_m0;
+// reg [31:0]spike_data_n0;
+// reg [31:0]spike_data_o0;
+// reg [31:0]spike_data_p0;
 
 
 reg wr_fifo;
-reg [10:0]rest_data;
+///reg [10:0]rest_data;
 reg cal_busy_d;
 always@(posedge clk or posedge reset)
  begin
   if(reset)
    begin
 	 cntx <='d0;
-     rest_data <= 'd0;
+   //  rest_data <= 'd0;
    end
   else if(spike_data0_valid)
    begin
     cntx <=cntx+ 'd1;
-    rest_data <= cntx + win_cnt; 
+   // rest_data <= cntx + win_cnt; 
    end
   else
    begin
     cntx <=cntx;
-	rest_data <= cntx + win_cnt;
+	//rest_data <= cntx + win_cnt;
 
    end 
  end
@@ -2853,6 +2840,148 @@ always@(posedge clk or posedge reset)
  end
 wire [7:0]wr_cnt0_o;
 wire [63:0]spike_data_0,spike_data_1;
+reg [63:0]test_channel0,test_channel1;
+
+
+// always@(posedge clk)
+// begin 
+// 	case(ep47trigin)
+// 	'd0 : begin test_channel0 <= 64'h0000000000000001;  test_channel1 <= 64'h0000000000000000; end
+// 	'd1 : begin test_channel0 <= 64'h0000000000000002;  test_channel1 <= 64'h0000000000000000; end
+// 	'd2 : begin test_channel0 <= 64'h0000000000000004;  test_channel1 <= 64'h0000000000000000; end
+// 	'd3 : begin test_channel0 <= 64'h0000000000000008;  test_channel1 <= 64'h0000000000000000; end
+// 	'd4 : begin test_channel0 <= 64'h0000000000000010;  test_channel1 <= 64'h0000000000000000; end
+// 	'd5 : begin test_channel0 <= 64'h0000000000000020;  test_channel1 <= 64'h0000000000000000; end
+// 	'd6 : begin test_channel0 <= 64'h0000000000000040;  test_channel1 <= 64'h0000000000000000; end
+// 	'd7 : begin test_channel0 <= 64'h0000000000000080;  test_channel1 <= 64'h0000000000000000; end
+// 	'd8 : begin test_channel0 <= 64'h0000000000000100;  test_channel1 <= 64'h0000000000000000; end
+// 	'd9 : begin test_channel0 <= 64'h0000000000000200;  test_channel1 <= 64'h0000000000000000; end
+// 	'd10: begin test_channel0 <= 64'h0000000000000400;  test_channel1 <= 64'h0000000000000000; end
+// 	'd11: begin test_channel0 <= 64'h0000000000000800;  test_channel1 <= 64'h0000000000000000; end
+// 	'd12: begin test_channel0 <= 64'h0000000000001000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd13: begin test_channel0 <= 64'h0000000000002000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd14: begin test_channel0 <= 64'h0000000000004000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd15: begin test_channel0 <= 64'h0000000000008000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd16: begin test_channel0 <= 64'h0000000000010000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd17: begin test_channel0 <= 64'h0000000000020000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd18: begin test_channel0 <= 64'h0000000000040000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd19: begin test_channel0 <= 64'h0000000000080000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd20: begin test_channel0 <= 64'h0000000000100000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd21: begin test_channel0 <= 64'h0000000000200000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd22: begin test_channel0 <= 64'h0000000000400000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd23: begin test_channel0 <= 64'h0000000000800000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd24: begin test_channel0 <= 64'h0000000001000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd25: begin test_channel0 <= 64'h0000000002000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd26: begin test_channel0 <= 64'h0000000004000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd27: begin test_channel0 <= 64'h0000000008000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd28: begin test_channel0 <= 64'h0000000010000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd29: begin test_channel0 <= 64'h0000000020000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd30: begin test_channel0 <= 64'h0000000040000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd31: begin test_channel0 <= 64'h0000000080000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd32: begin test_channel0 <= 64'h0000000100000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd33: begin test_channel0 <= 64'h0000000200000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd34: begin test_channel0 <= 64'h0000000400000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd35: begin test_channel0 <= 64'h0000000800000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd36: begin test_channel0 <= 64'h0000001000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd37: begin test_channel0 <= 64'h0000002000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd38: begin test_channel0 <= 64'h0000004000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd39: begin test_channel0 <= 64'h0000008000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd40: begin test_channel0 <= 64'h0000010000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd41: begin test_channel0 <= 64'h0000020000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd42: begin test_channel0 <= 64'h0000040000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd43: begin test_channel0 <= 64'h0000080000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd44: begin test_channel0 <= 64'h0000100000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd45: begin test_channel0 <= 64'h0000200000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd46: begin test_channel0 <= 64'h0000400000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd47: begin test_channel0 <= 64'h0000800000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd48: begin test_channel0 <= 64'h0001000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd49: begin test_channel0 <= 64'h0002000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd50: begin test_channel0 <= 64'h0004000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd51: begin test_channel0 <= 64'h0008000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd52: begin test_channel0 <= 64'h0010000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd53: begin test_channel0 <= 64'h0020000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd54: begin test_channel0 <= 64'h0040000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd55: begin test_channel0 <= 64'h0080000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd56: begin test_channel0 <= 64'h0100000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd57: begin test_channel0 <= 64'h0200000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd58: begin test_channel0 <= 64'h0400000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd59: begin test_channel0 <= 64'h0800000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd60: begin test_channel0 <= 64'h1000000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd61: begin test_channel0 <= 64'h2000000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd62: begin test_channel0 <= 64'h4000000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd63: begin test_channel0 <= 64'h8000000000000000;  test_channel1 <= 64'h0000000000000000; end
+// 	'd64: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000001; end
+// 	'd65: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000002; end
+// 	'd66: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000004; end
+// 	'd67: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000008; end
+// 	'd68: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000010; end
+// 	'd69: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000020; end
+// 	'd70: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000040; end
+// 	'd71: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000080; end
+// 	'd72: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000100; end
+// 	'd73: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000200; end
+// 	'd74: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000400; end
+// 	'd75: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000000800; end
+// 	'd76: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000001000; end
+// 	'd77: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000002000; end
+// 	'd78: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000004000; end
+// 	'd79: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000008000; end
+// 	'd80: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000010000; end
+// 	'd81: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000020000; end
+// 	'd82: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000040000; end
+// 	'd83: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000080000; end
+// 	'd84: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000100000; end
+// 	'd85: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000200000; end
+// 	'd86: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000400000; end
+// 	'd87: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000000800000; end
+// 	'd88: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000001000000; end
+// 	'd89: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000002000000; end
+// 	'd90: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000004000000; end
+// 	'd91: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000008000000; end
+// 	'd92: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000010000000; end
+// 	'd93: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000020000000; end
+// 	'd94: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000040000000; end
+// 	'd95: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000080000000; end
+// 	'd96: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000100000000; end
+// 	'd97: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000200000000; end
+// 	'd98: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000400000000; end
+// 	'd99: begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000000800000000; end
+// 	'd100:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000001000000000; end
+// 	'd101:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000002000000000; end
+// 	'd102:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000004000000000; end
+// 	'd103:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000008000000000; end
+// 	'd104:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000010000000000; end
+// 	'd105:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000020000000000; end
+// 	'd106:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000040000000000; end
+// 	'd107:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000080000000000; end
+// 	'd108:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000100000000000; end
+// 	'd109:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000200000000000; end
+// 	'd110:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000400000000000; end
+// 	'd111:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0000800000000000; end
+// 	'd112:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0001000000000000; end
+// 	'd113:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0002000000000000; end
+// 	'd114:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0004000000000000; end
+// 	'd115:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0008000000000000; end
+// 	'd116:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0010000000000000; end
+// 	'd117:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0020000000000000; end
+// 	'd118:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0040000000000000; end
+// 	'd119:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0080000000000000; end
+// 	'd120:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0100000000000000; end
+// 	'd121:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0200000000000000; end
+// 	'd122:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0400000000000000; end
+// 	'd123:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h0800000000000000; end
+// 	'd124:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h1000000000000000; end
+// 	'd125:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h2000000000000000; end
+// 	'd126:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h4000000000000000; end
+// 	'd127:begin test_channel0 <= 64'h0000000000000000;  test_channel1 <= 64'h8000000000000000; end
+
+// 	endcase
+// end
+
+
+
+
+
  pmi_ram_dp
 #(
   .pmi_wr_addr_depth    (8 ), // integer
@@ -3014,10 +3143,19 @@ end
 	 wire [15:0]thre_0_31;
  wire [15:0]thre_32_63; 
 
+
 	wire thre_rec_busy_o;
 	//assign thre_rec_busy_o = 0;
 	wire [15:0] ok1;
-	assign ok1 ={rx_data[7:0],rx_data[15:8]};//测试程序顺序
+	// generate if(debug) begin 
+	// 	assign ok1 =debug_data;//测试程序顺序 
+	// 	assign data_valid = debug_data_v;                            
+	// end
+    // else begin
+		assign ok1 =rx_data;//测试程序顺序
+		assign data_valid = data_valid_spi;
+	// end
+	// endgenerate
     wire wireoutfinish;
 	assign wireoutfinish  = 1;
     WireIn     wi00 (.ok1(rx_data),  .STATE(STATE), .wireoutfinish(wireoutfinish),   .clk_in(clk), .rst(~rstn),     .data_valid(data_valid),                      .data_cnt_num(5'h11),             .ep_addr(8'h00), .ep_dataout(ep00wirein));
@@ -3099,17 +3237,17 @@ begin
 	else                           begin updata_reg_v <=updata_reg_v; end
 end
 wire wiener_cal;
-assign wiener_cal = ep53trigin[0];
+assign wiener_cal =1;// ep53trigin[0];
 wire [1:0]rd_wiener_para;
 okTriggerln   tri00 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h40), .ep_dataout(ep40trigin));
 okTriggerln0  tri01 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h41), .ep_dataout(ep41trigin));
 okTriggerln1  tri02 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h42), .ep_dataout(ep42trigin));
 triggerchannel tri03(.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst('d0 ),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h47), .ep_dataout(ep47trigin));
-okTriggerln0  tri04 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h49), .ep_dataout(ep49trigin));
+okTriggerln0  tri04 (.ok2(ok1),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h49), .ep_dataout(ep49trigin));
 okTriggerln2  tri05 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h50), .ep_dataout(ep50trigin));
 
 okTriggerln2  tri06 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h53), .ep_dataout(ep53trigin));
-
+//okTriggerln2  tri07 (.ok2(rx_data),  .STATE(), .wireoutfinish(),   .clk_in(clk), .rst(~rstn),        .data_valid(data_valid&&~thre_rec_busy_o),                 .ep_addr(8'h53), .ep_dataout(ep54trigin));
 
 wire thre_tra;
 //assign thre_tra = ep50trigin[0];
@@ -3171,7 +3309,7 @@ thre_rec  thre_rec_inst_49 (.ok2(rx_data),  .wireoutfinish(),   .clk_in(clk), .r
 							.thre_save_ram_v(thre_save_ram_v1), .channel_chose_cal_thre(channel_chose_cal_thre), .sqrt_data_out(sqrt_data_out)
 							);
 rec_wiener_para  rec_wiener_para_inst (
-   .ok2(rx_data),
+   .ok2(ok1),
    .clk_in(clk),
    .rst(~rstn),
    .reset(reset),
@@ -3180,7 +3318,6 @@ rec_wiener_para  rec_wiener_para_inst (
    .wr_ram_en   (wiener_ram_en  ),
    .wr_ram_data (wiener_ram_data),
    .ep_addr(8'h52)  );
-
 
 
 
@@ -3246,11 +3383,11 @@ assign raw_data_valid0 = data_start_cal_valid;//spike_in_valid&&(main_state == m
 assign raw_data_valid1 = data_start_cal_valid;//spike_in_valid&&(main_state == ms_clk3_a);//ms_clk3_b);
 
 
-assign raw_data0 =caL_channel_chose? result_DDR_A2[15:0]  : result_DDR_A1[15:0];
-assign raw_data1 =caL_channel_chose? result_DDR_A2[31:16] : result_DDR_A1[31:16];
+assign raw_data0 =caL_channel_chose? result_DDR_A2[15:0]  - 16'd32768: result_DDR_A1[15:0]  - 16'd32768;//result_DDR_A2[15:0]  : {1'd1,channel,8'd0};//result_DDR_A1[15:0];
+assign raw_data1 =caL_channel_chose? result_DDR_A2[31:16] - 16'd32768: result_DDR_A1[31:16] - 16'd32768;//{1'd1,channel,8'd0};
 
 
-assign start_cal = ep49trigin[0];
+
 reg [31:0]rst_cal;
 
 always@(posedge clk or negedge rstn)
@@ -3291,6 +3428,7 @@ end
 
 // assign  thre_0_31_r =caL_channel_chose? thre_64_95 :thre_0_31 ;
 // assign thre_32_63_r =caL_channel_chose? thre_96_127:thre_32_63;
+
 thre_cal_con 
 #(.LENGTH(LENGTH))
 thre_cal_con_inst(
@@ -3301,10 +3439,11 @@ thre_cal_con_inst(
 .one_packet(one_packet),
 .raw_data_valid0(raw_data_valid0),
 .raw_data_valid1(raw_data_valid1),
-.raw_data0(raw_data0),
-.raw_data1(raw_data1),
+.raw_data0(raw_data0),//('h9fff),//(raw_data0),
+.raw_data1(raw_data1),//('h8100),//(raw_data1),
 .threshold_0_31_i(thre_0_31_r),
 .threshold_32_63_i(thre_32_63_r),
+.timestamp(timestamp),
 .channel(channel),
 .cal_busy(cal_busy),
 .thre_tra(thre_tra),
@@ -3322,6 +3461,40 @@ thre_cal_con_inst(
 
 
 );
+
+
+//test
+// thre_cal_con 
+// #(.LENGTH(LENGTH))
+// thre_cal_con_inst(
+// .clk(clk) ,
+// .rst(~rstn) ,
+// .start_cal(start_cal),
+// .rd_thre(rd_rec_thre),
+// .one_packet(one_packet),
+// .raw_data_valid0(raw_data_valid0),
+// .raw_data_valid1(raw_data_valid1),
+// .raw_data0('h8000),
+// .raw_data1('h8000),
+// .threshold_0_31_i(thre_0_31_r),
+// .threshold_32_63_i(thre_32_63_r),
+// .channel(channel),
+// .cal_busy(cal_busy),
+// .thre_tra(thre_tra),
+// .valid_rd(valid_rd),
+// .thre_data_tra(thre_data_tra),
+// .fifo_empty(fifo_empty),//fifo中的阈值数据已被上位机读空
+// .fifo_tra_rst(reset_tra_fifo),
+// .reset_fifo(reset_fifo),
+
+// .rd_wiener(rd_wiener),
+// .addr_ram_o(addr_ram),
+// .sqrt_valid_o   (sqrt_valid),
+// .sqrt_data_out(sqrt_data_out),
+// .channel_chose_o(channel_chose_cal_thre)//选择计算0-31或者32-63
+
+
+// );
 
 //assign threshold_l =thre_cho? thre_0_31:local_thre_0_31;
 //assign threshold_h =thre_cho? thre_32_63:local_thre_32_63;
@@ -3341,7 +3514,7 @@ assign test_valid = spike_in_valid&&(main_state == ms_clk3_a);
 	//	.phase_select(delay_A), .MISO4x(in4x_A2), .MISOout());	
 
 
-wire [15:0]t_ila;
+//wire [15:0]t_ila;
 //assign t_ila = ila_data[20]? 16'd8000 +  16'd32768:     16'd32768 - 16'd8000;
 //assign in_DDR_A1 ={t_ila,t_ila};//test_cnt[7:0],thre_0_31[7:0]} ;
 
@@ -3431,41 +3604,58 @@ always@(posedge clk or posedge reset)
 
  wire start_cal_wiener;
  wire [15:0]cnt_s_o;
- wire[16*4-1:0]Wiener_data_o;
+ wire[16*2-1:0]Wiener_data_o;
  wire data_v;
  
- wiener_data_ready wiener_data_ready_inst
- (
-	 .data_num('d525),//单通道1ms数据量 
+//  wiener_data_ready wiener_data_ready_inst
+//  (
+// 	 .data_num('d525),//单通道1ms数据量 
  
-	 .clk          (clk_wiener),
-	 .rst          (reset),//||~wiener_cal),
-	 .data_in      ({result_DDR_A2,result_DDR_A1}),
-	 .data_valid   (data_start_cal_valid),
-	 .data_v       (data_v),
-	 .finish       (start_cal_wiener),
-	 .cnt_s_o      (cnt_s_o),
-	 .ram_data_rd_o(ram_data_rd_o)
- );
+// 	 .clk          (clk_wiener),
+// 	 .rst          (reset),//||~wiener_cal),
+// 	 .data_in      ({result_DDR_A2,result_DDR_A1}),
+// 	 .data_valid   (data_start_cal_valid),
+// 	 .data_v       (data_v),
+// 	 .finish       (start_cal_wiener),
+// 	 .cnt_s_o      (cnt_s_o),
+// 	 .ram_data_rd_o(ram_data_rd_o)
+//  );
+reg [2:0]spike_inv;
+reg [127:0]spike_dataa;
 
+always@(posedge clk or posedge reset) begin 
+	if(reset) begin
+		spike_inv <= 'd0;spike_dataa <='d1;
+	 end
+	else      begin 
+spike_inv  <={spike_inv[1:0],spike_data0_valid};
 
+spike_dataa<=spike_inv[0]?spike_dataa+'d1:spike_dataa;
+	end end
+wire finish_cal_o;
 
  Wienerfilter Wienerfilter_inst
 (
 .clk           (clk_wiener),
 .rst           (reset),
+
+
+.spike_data(({spike_data3,spike_data2,spike_data1,spike_data0})),//({4{32'haaaaaaaa}}),//({spike_data3,spike_data2,spike_data1,spike_data0}),
+.spike_v   (spike_data0_valid),
+
+
 .rd_wiener     (rd_wiener),
 .rd_bank       (rd_bank),
 .rd_para       (rd_para&&valid_rd),
 .ram_data_out_o(ram_data_out_o),
 
-.start         (start_cal_wiener&&wiener_cal),
+.start_i         (wiener_cal),
 .wr_addr       ({1'd0,wiener_ram_addr}),
 .ram_wr_en     (wiener_ram_en),
-.ram_data_in   (wiener_ram_data),
-.wr_data_addr  (ram_data_rd_o),
-.ram_wr_data_en(data_v),
-.ram_data_wr_in(cnt_s_o),
+.ram_data_in   (wiener_ram_data[7:0]),
+//.wr_data_addr  (ram_data_rd_o),
+//.ram_wr_data_en(data_v),
+//.ram_data_wr_in(cnt_s_o),
 .DSP_ADD_DATA_o(DSP_ADD_DATA_o),
 .finish_cal_o  (finish_cal_o) ,
 
@@ -3474,7 +3664,7 @@ always@(posedge clk or posedge reset)
 ) ;
 
 
-
+//assign finish_cal_o = 1;
 always@(posedge clk or posedge reset) begin 
 	if(reset) begin
 		wiener_data_wr <= 'd0;
@@ -3498,14 +3688,14 @@ assign Wiener_data = Wiener_data_o;//wiener_data_wr? Wiener_data_o:0;
 
 
 
-always@(posedge clk or posedge reset) begin 
-	if(reset) begin
-		ila_data <= 'd0;
-	 end
-	else      begin 
-		ila_data <=ila_data + 'd1;
-	  end
-	end
+// always@(posedge clk or posedge reset) begin 
+// 	if(reset) begin
+// 		ila_data <= 'd0;
+// 	 end
+// 	else      begin 
+// 		ila_data <=ila_data + 'd1;
+// 	  end
+// 	end
 
 
 // reg [15:0]cnt_as;////1写入Wiener_data 0写入0
@@ -3523,11 +3713,49 @@ always@(posedge clk or posedge reset) begin
 // 	end
 // end
 
-//  reg test = 0;
+//   reg test = 0;
 // always@(posedge clk) begin 
-// test <= (rx_data==16'he5c7&&data_valid) ? 1:0;
+// test <= (rx_data==16'hc691&&data_valid) ? 1:0;
 // end
 
-//  assign test0 = test;
-   assign test1 = clk_lock;
+//   assign test0 =closeRHD ;
+//    assign test1 =data_valid ;
+//    reg [31:0]data_test_intan;
+// always@(posedge clk or posedge reset) begin 
+// 	if(reset) begin
+// 		data_test_intan <= 'd0;
+// 	 end
+// 	else      begin 
+//       if(data_start_cal_valid) begin 
+// 		data_test_intan <=data_test_intan + 'd1;
+// 	  end
+// 	  else begin 
+// 		data_test_intan <=data_test_intan;
+// 	  end
+// 	end
+// end
+// 		wire [15:0]data_intan;
+
+// assign data_intan = data_test_intan[10]? 'h8000:'h9000;
+// generate
+// 	if (debug) begin: debug0
+		
+
+// assign RHD_DATA_IN00 =data_intan;
+// assign RHD_DATA_IN11 ={1'd1,channel,8'd0};// RHD_DATA_IN1[15]? -RHD_DATA_IN1:RHD_DATA_IN1;
+// assign RHD_DATA_IN22 ={1'd1,channel,8'd0};// RHD_DATA_IN2[15]? -RHD_DATA_IN2:RHD_DATA_IN2;
+// assign RHD_DATA_IN33 ={1'd1,channel,8'd0};// RHD_DATA_IN3[15]? -RHD_DATA_IN3:RHD_DATA_IN3;
+// assign start_cal = ep49trigin[0];
+
+
+
+// 	end else begin: debug1
+assign RHD_DATA_IN00 =result_DDR_A1[15:0 ] ;// RHD_DATA_IN0[15]? -RHD_DATA_IN0:RHD_DATA_IN0;
+assign RHD_DATA_IN11 =result_DDR_A1[31:16 ];// RHD_DATA_IN1[15]? -RHD_DATA_IN1:RHD_DATA_IN1;
+assign RHD_DATA_IN22 =result_DDR_A2[15:0 ] ;// RHD_DATA_IN2[15]? -RHD_DATA_IN2:RHD_DATA_IN2;
+assign RHD_DATA_IN33 =result_DDR_A2[31:16 ];// RHD_DATA_IN3[15]? -RHD_DATA_IN3:RHD_DATA_IN3;
+assign start_cal = ep49trigin[0];	
+// end
+// endgenerate
+
 endmodule
